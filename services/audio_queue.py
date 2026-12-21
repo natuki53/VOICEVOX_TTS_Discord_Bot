@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 import discord
 
+from services.discord_pcm import native_pcm_source
+
 logger = logging.getLogger(__name__)
 
 # TTS合成タスクの型: (text, speaker_id, speed) -> bytes を返す非同期関数
@@ -181,9 +183,11 @@ class AudioQueueManager:
                 logger.error("FFmpegエラー: %s", error)
             loop.call_soon_threadsafe(done_event.set)
 
-        # BytesIO で直接渡す（テンポラリファイル不要）
-        buf = io.BytesIO(item.wav_bytes)
-        source = discord.FFmpegPCMAudio(buf, pipe=True)
+        # Native PCM avoids one FFmpeg process per utterance when VOICEVOX
+        # returned the exact format Discord expects. Preserve fallback otherwise.
+        source = native_pcm_source(item.wav_bytes)
+        if source is None:
+            source = discord.FFmpegPCMAudio(io.BytesIO(item.wav_bytes), pipe=True)
         try:
             vc.play(source, after=after_play)
         except Exception as e:
