@@ -747,6 +747,76 @@ class VoiceCog(commands.Cog):
         await self._send_once(interaction, embed=embed)
         await self._speak("移動しました。" if moved else "接続しました。", guild, vc)
 
+    @app_commands.command(name="autojoin", description="指定したボイスチャンネルへの読み上げBotの自動参加を設定します")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(enabled="オン・オフ。未指定なら現在の設定を表示", channel="自動参加するVC（未指定なら自分が参加中のVC）")
+    async def autojoin(
+        self,
+        interaction: discord.Interaction,
+        enabled: bool | None = None,
+        channel: discord.VoiceChannel | None = None,
+    ) -> None:
+        guild = await self._ensure_guild(interaction)
+        if guild is None or not await self._defer_once(interaction):
+            return
+        async with self._get_voice_connection_lock(guild.id):
+            if enabled is None:
+                saved = config.AUTO_JOIN_VC_MAP.get(guild.id)
+                description = f"オン: <#{saved}>" if saved is not None else "オフです。"
+            elif not enabled:
+                config.AUTO_JOIN_VC_MAP.pop(guild.id, None)
+                self._persist_runtime_state()
+                description = "オフにしました。接続済みの通話はそのままです。"
+            else:
+                voice = getattr(interaction.user, "voice", None)
+                target = channel or getattr(voice, "channel", None)
+                if not isinstance(target, discord.VoiceChannel) or target.guild.id != guild.id:
+                    description = "対象のボイスチャンネルを指定するか、先にそのVCへ参加してください。"
+                elif not self._can_auto_join(guild, target):
+                    description = "そのVCの閲覧・接続・発言をBotに許可してください。"
+                else:
+                    config.AUTO_JOIN_VC_MAP[guild.id] = target.id
+                    self._persist_runtime_state()
+                    description = f"オンにしました。次に人が {target.mention} に入ると、VC内チャットの読み上げを開始します。"
+        await self._send_notice(interaction, title="読み上げBotの自動参加", description=description, kind="info")
+
+    @staticmethod
+    def _can_auto_join(guild: discord.Guild, target: discord.VoiceChannel) -> bool:
+        me = guild.me
+        if me is None:
+            return False
+        permissions = target.permissions_for(me)
+        return permissions.view_channel and permissions.connect and permissions.speak
+
+    async def _auto_join_on_entry(self, member: discord.Member, target: discord.VoiceChannel) -> None:
+        guild = member.guild
+        async with self._get_voice_connection_lock(guild.id):
+            current = getattr(getattr(member, "voice", None), "channel", None)
+            if (
+                member.bot
+                or config.AUTO_JOIN_VC_MAP.get(guild.id) != target.id
+                or current is None
+                or current.id != target.id
+                or self._get_connected_vc(guild)
+                or self._get_bot_voice_channel(guild)
+                or not self._can_auto_join(guild, target)
+            ):
+                return
+            try:
+                vc = await target.connect(timeout=15.0, reconnect=True, self_deaf=True)
+            except Exception:
+                logger.warning("自動参加できませんでした (guild=%d, channel=%d)", guild.id, target.id, exc_info=True)
+                return
+            self._cancel_bot_disconnect_grace(guild.id)
+            config.TTS_CHANNEL_MAP[guild.id] = target.id
+            self._persist_runtime_state()
+            if not self._has_human_member(target):
+                self._schedule_idle_disconnect(guild)
+                return
+            await self._speak("自動で接続しました。このVCのチャットを読み上げます。", guild, vc)
+
     @app_commands.command(name="leave", description="ボイスチャンネルから退出して読み上げを停止します")
     @app_commands.guild_only()
     async def leave(self, interaction: discord.Interaction) -> None:
@@ -1333,8 +1403,17 @@ class VoiceCog(commands.Cog):
                 self._cancel_idle_disconnect(guild.id)
             return
 
+        if member.bot:
+            return
         vc = self._get_connected_vc(guild)
         if not vc:
+            target = after.channel
+            if (
+                before.channel != target
+                and isinstance(target, discord.VoiceChannel)
+                and config.AUTO_JOIN_VC_MAP.get(guild.id) == target.id
+            ):
+                await self._auto_join_on_entry(member, target)
             return
 
         bot_channel = vc.channel
@@ -1343,9 +1422,10 @@ class VoiceCog(commands.Cog):
             self._cancel_idle_disconnect(guild.id)
             await self._speak(f"{member.display_name}が入室しました。", guild, vc)
         elif before.channel == bot_channel and after.channel != bot_channel:
-            await self._speak(f"{member.display_name}が退室しました。", guild, vc)
             if not self._has_human_member(bot_channel):
                 self._schedule_idle_disconnect(guild)
+            else:
+                await self._speak(f"{member.display_name}が退室しました。", guild, vc)
 
 
 async def setup(bot: commands.Bot) -> None:

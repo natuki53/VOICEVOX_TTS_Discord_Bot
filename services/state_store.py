@@ -131,6 +131,9 @@ def load_runtime_state() -> None:
         logger.warning("ランタイム状態ファイルの形式が不正です: %s", STATE_FILE_PATH)
         return
 
+    config.AUTO_JOIN_VC_MAP.clear()
+    config.AUTO_JOIN_VC_MAP.update(_to_int_key_map(data.get("auto_join_vc_map"), value_cast=int))
+
     config.TTS_CHANNEL_MAP.clear()
     config.TTS_CHANNEL_MAP.update(_to_int_key_map(data.get("tts_channel_map"), value_cast=int))
 
@@ -158,6 +161,7 @@ def load_runtime_state() -> None:
 def _snapshot_runtime_state() -> dict[str, Any]:
     return {
         "tts_channel_map": {str(k): v for k, v in config.TTS_CHANNEL_MAP.items()},
+        "auto_join_vc_map": {str(k): v for k, v in config.AUTO_JOIN_VC_MAP.items()},
         "guild_speaker_map": {str(k): v for k, v in config.GUILD_SPEAKER_MAP.items()},
         "guild_user_speaker_map": {
             str(guild_id): {str(user_id): speaker_id for user_id, speaker_id in user_map.items()}
