@@ -57,6 +57,7 @@ AUDIO_QUEUE_MAX_SIZE: int = max(
 # --- ランタイム状態（ギルドIDごとに管理） ---
 # guild_id -> text_channel_id: どのテキストchを読み上げ対象にするか
 TTS_CHANNEL_MAP: dict[int, int] = {}
+AUTO_JOIN_VC_MAP: dict[int, int] = {}
 
 # guild_id -> speaker_id: ギルド全体のデフォルト話者ID
 GUILD_SPEAKER_MAP: dict[int, int] = {}
