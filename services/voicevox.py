@@ -4,6 +4,8 @@ from typing import Any
 
 import aiohttp
 
+from services.discord_pcm import SAMPLE_RATE
+
 QUERY_TIMEOUT = aiohttp.ClientTimeout(total=30)
 SYNTHESIS_TIMEOUT = aiohttp.ClientTimeout(total=60)
 META_TIMEOUT = aiohttp.ClientTimeout(total=10)
@@ -49,6 +51,8 @@ class VoicevoxClient:
         """テキストをWAVバイト列に変換する（audio_query → synthesis）"""
         query = await self.audio_query(text, speaker_id)
         query["speedScale"] = speed
+        query["outputSamplingRate"] = SAMPLE_RATE
+        query["outputStereo"] = True
         return await self.synthesize(query, speaker_id)
 
     async def list_speakers(self) -> list[dict[str, Any]]:
